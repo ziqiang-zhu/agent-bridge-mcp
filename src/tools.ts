@@ -105,12 +105,15 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
           `Read device output lines collected from the serial terminal of device '${name}' (ANSI ` +
           'already stripped by the bridge). When disconnected, the call first attempts to connect ' +
           'to the bridge immediately (bypassing the reconnect backoff). Pass `since` (a cursor from a previous call) to get only ' +
-          'newer lines; omit it to read from the oldest buffered line. Set `wait_ms` to long-poll for ' +
+          'newer lines; omit it to read from the oldest buffered line. Pass `tail_lines` instead of ' +
+          '`since` for a first look at current state: only the newest N lines are returned and ' +
+          '`next_cursor` lands on the newest seq (when both are given, `since` wins). Set `wait_ms` to long-poll for ' +
           'new data instead of returning immediately. Each line carries a monotonically increasing ' +
           '`seq` - store the returned `next_cursor` and pass it back as `since` next time to never ' +
           'miss or duplicate output.',
         inputSchema: {
           since: z.number().int().optional(),
+          tail_lines: z.number().int().optional(),
           wait_ms: z.number().int().optional(),
           max_lines: z.number().int().optional(),
         },
@@ -122,13 +125,24 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
         }
         // 缺省从缓冲最旧开始：读取语义是 seq > since，故缺省种子取 oldest - 1（含最旧行）。
         // 范围越界不进 schema（宽容输入 §4.2）——全部由 clamp 收敛。
-        const since = Math.max(0, args.since ?? Math.max(0, ring.oldest() - 1));
         const waitMs = clamp(args.wait_ms ?? 0, 0, WAIT_MS_MAX);
         const maxLines = clamp(args.max_lines ?? 200, 1, MAX_LINES_MAX);
-        let result = ring.readSince(since, maxLines);
+        // 尾读窗口：从最新行倒推 take 行；与 since 同给时 since 优先，take 完全不生效。
+        const take = args.since === undefined && args.tail_lines !== undefined
+          ? Math.min(clamp(args.tail_lines, 1, MAX_LINES_MAX), maxLines)
+          : undefined;
+        const tailSeed = take !== undefined
+          ? Math.max(ring.oldest() - 1, ring.newest() - take)
+          : undefined;
+        const since = Math.max(0, args.since ?? tailSeed ?? ring.oldest() - 1);
+        let result = ring.readSince(since, take ?? maxLines);
         if (result.lines.length === 0 && waitMs > 0 && bridge.connected) {
           await waitFor(bridge, 'line', waitMs);
-          result = ring.readSince(since, maxLines);
+          // 尾读重锚定：等待期间缓冲增长时窗口滑向当前；非尾读保持原 since。
+          const reseed = take !== undefined
+            ? Math.max(ring.oldest() - 1, ring.newest() - take)
+            : since;
+          result = ring.readSince(reseed, take ?? maxLines);
         }
         const last = result.lines.length > 0 ? result.lines[result.lines.length - 1] : undefined;
         const nextCursor = last !== undefined ? last.seq : Math.max(since, result.newest);

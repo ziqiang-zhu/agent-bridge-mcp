@@ -12,7 +12,7 @@ import type { BridgeMode } from '../../src/config';
 import { RingBuffer } from '../../src/lineBuffer';
 import { registerTools } from '../../src/tools';
 
-// mock 桥集成契约（doc/设计.md §8.1 #11–#21 / §8.2 #28–#29）：真实 TCP（mock 桥 =
+// mock 桥集成契约（doc/设计.md §8.1 #11–#21 / §8.2 #28–#29 / §8.3 #31–#33）：真实 TCP（mock 桥 =
 // 测试内 net.Server，按 LinuxShell 语义回发，或 stream 模式回发原始字节）+ 真实
 // BridgeClient / RingBuffer / ByteRing / MCP 工具层，经 InMemoryTransport 配对走真实
 // 协议层。确定性：无真实设备、无时间敏感断言。
@@ -417,6 +417,60 @@ describe('mock 桥集成（真实 TCP + 真实工具层）', () => {
     const idle = payload(await callTool(wiring.client, 'read_bytes', { since: woken.next_cursor, wait_ms: 250 }));
     assert.equal(Buffer.from(String(idle.data), 'base64').length, 0);
     assert.ok(Date.now() - idleStart >= 200, `should wait at least ~wait_ms, took ${Date.now() - idleStart}ms`);
+    wiring.bridge.stop();
+    await wiring.mock.stop();
+  });
+
+  it('#31 returns the newest N lines via tail_lines', async () => {
+    const wiring = await wireUp();
+    await waitFor(async () => (await status(wiring.client)).connected === true);
+    await wiring.mock.waitForClient();
+    for (let i = 1; i <= 5; i += 1) {
+      wiring.mock.write(`l-${i}\r\n`);
+    }
+    await waitFor(async () => (await status(wiring.client)).buffer?.newest === 5);
+    const tail = payload(await callTool(wiring.client, 'read_output', { tail_lines: 3 }));
+    assert.deepEqual((tail.lines ?? []).map(line => line.seq), [3, 4, 5]);
+    assert.deepEqual((tail.lines ?? []).map(line => line.text), ['l-3', 'l-4', 'l-5']);
+    assert.equal(tail.next_cursor, 5);
+    const all = payload(await callTool(wiring.client, 'read_output', { tail_lines: 50 }));
+    assert.deepEqual((all.lines ?? []).map(line => line.seq), [1, 2, 3, 4, 5]);
+    for (let i = 6; i <= 300; i += 1) {
+      wiring.mock.write(`l-${i}\r\n`);
+    }
+    await waitFor(async () => (await status(wiring.client)).buffer?.newest === 300);
+    const window = payload(await callTool(wiring.client, 'read_output', { tail_lines: 99999 }));
+    const seqs = (window.lines ?? []).map(line => line.seq);
+    assert.equal(seqs.length, 200);
+    assert.equal(seqs[0], 101);
+    assert.equal(window.next_cursor, 300);
+    const one = payload(await callTool(wiring.client, 'read_output', { tail_lines: 0 }));
+    assert.deepEqual((one.lines ?? []).map(line => line.seq), [300]);
+    wiring.bridge.stop();
+    await wiring.mock.stop();
+  });
+
+  it('#32 prefers an explicit since over tail_lines', async () => {
+    const wiring = await wireUp();
+    await waitFor(async () => (await status(wiring.client)).connected === true);
+    await wiring.mock.waitForClient();
+    wiring.mock.write('a\r\nb\r\nc\r\n');
+    await waitFor(async () => (await status(wiring.client)).buffer?.newest === 3);
+    const result = payload(await callTool(wiring.client, 'read_output', { since: 1, tail_lines: 1 }));
+    assert.deepEqual((result.lines ?? []).map(line => line.seq), [2, 3]);
+    wiring.bridge.stop();
+    await wiring.mock.stop();
+  });
+
+  it('#33 re-anchors the tail window after a long-poll wake', async () => {
+    const wiring = await wireUp();
+    await waitFor(async () => (await status(wiring.client)).connected === true);
+    await wiring.mock.waitForClient();
+    const polling = callTool(wiring.client, 'read_output', { tail_lines: 1, wait_ms: 1000 });
+    setTimeout(() => wiring.mock.write('a\r\nb\r\n'), 100);
+    const woken = payload(await polling);
+    assert.deepEqual((woken.lines ?? []).map(line => line.text), ['b']);
+    assert.equal(woken.next_cursor, 2);
     wiring.bridge.stop();
     await wiring.mock.stop();
   });

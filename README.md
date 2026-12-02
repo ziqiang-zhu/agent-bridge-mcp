@@ -30,7 +30,7 @@
 传输方式 stdio，参数模板：
 
 ```text
-npx -y github:ziqiang-zhu/agent-bridge-mcp#v0.2.1 --name <设备名> --max-bytes <字节> --port 2000 --mode <terminal|stream>
+npx -y github:ziqiang-zhu/agent-bridge-mcp#v0.2.2 --name <设备名> --max-bytes <字节> --port 2000 --mode <terminal|stream>
 ```
 
 逐宿主片段：
@@ -43,7 +43,7 @@ npx -y github:ziqiang-zhu/agent-bridge-mcp#v0.2.1 --name <设备名> --max-bytes
     "agent-bridge-mcp": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "github:ziqiang-zhu/agent-bridge-mcp#v0.2.1", "--name", "<设备名>", "--max-bytes", "<字节>", "--port", "2000", "--mode", "<terminal|stream>"]
+      "args": ["-y", "github:ziqiang-zhu/agent-bridge-mcp#v0.2.2", "--name", "<设备名>", "--max-bytes", "<字节>", "--port", "2000", "--mode", "<terminal|stream>"]
     }
   }
 }
@@ -56,7 +56,7 @@ npx -y github:ziqiang-zhu/agent-bridge-mcp#v0.2.1 --name <设备名> --max-bytes
   "mcpServers": {
     "agent-bridge-mcp": {
       "command": "npx",
-      "args": ["-y", "github:ziqiang-zhu/agent-bridge-mcp#v0.2.1", "--name", "<设备名>", "--max-bytes", "<字节>", "--port", "2000", "--mode", "<terminal|stream>"]
+      "args": ["-y", "github:ziqiang-zhu/agent-bridge-mcp#v0.2.2", "--name", "<设备名>", "--max-bytes", "<字节>", "--port", "2000", "--mode", "<terminal|stream>"]
     }
   }
 }
@@ -64,9 +64,9 @@ npx -y github:ziqiang-zhu/agent-bridge-mcp#v0.2.1 --name <设备名> --max-bytes
 
 **Cursor**：MCP 设置 → Add server，表单等价于上。
 
-> **Windows 附加说明**：部分宿主直接拉起 `npx` 会失败，改用 `cmd /c` 包装——`command: "cmd"`、`args: ["/c", "npx", "-y", "github:ziqiang-zhu/agent-bridge-mcp#v0.2.1", "--name", "<设备名>", "--max-bytes", "<字节>", "--port", "2000", "--mode", "<terminal|stream>"]`。
+> **Windows 附加说明**：部分宿主直接拉起 `npx` 会失败，改用 `cmd /c` 包装——`command: "cmd"`、`args: ["/c", "npx", "-y", "github:ziqiang-zhu/agent-bridge-mcp#v0.2.2", "--name", "<设备名>", "--max-bytes", "<字节>", "--port", "2000", "--mode", "<terminal|stream>"]`。
 
-> **网络受限附加说明**：`#v0.2.1` 是 git 标签（可变引用），npx **每次启动都要联网**将 tag 解析为 commit——包体已在本地缓存也绕不开这一步。宿主机无法访问 GitHub 或延迟高时，宿主会报连接超时并反复重试。此时改用本地直跑：`git clone` 本仓库 → `npm install`（prepare 钩子自动构建 dist）→ 宿主配置 `command` 为 node 绝对路径、`args` 首位为 `dist/server.js` 绝对路径；Windows 下项目路径含空格时宿主会按空格截断，改为从无空格路径的启动器 js（内容一行 `require('<仓库>\dist\server.js')`）中转，参数原样透传；仓库更新后重跑 `npm run build` 刷新 dist。
+> **网络受限附加说明**：`#v0.2.2` 是 git 标签（可变引用），npx **每次启动都要联网**将 tag 解析为 commit——包体已在本地缓存也绕不开这一步。宿主机无法访问 GitHub 或延迟高时，宿主会报连接超时并反复重试。此时改用本地直跑：`git clone` 本仓库 → `npm install`（prepare 钩子自动构建 dist）→ 宿主配置 `command` 为 node 绝对路径、`args` 首位为 `dist/server.js` 绝对路径；Windows 下项目路径含空格时宿主会按空格截断，改为从无空格路径的启动器 js（内容一行 `require('<仓库>\dist\server.js')`）中转，参数原样透传；仓库更新后重跑 `npm run build` 刷新 dist。
 
 ### 第 3 步：验证
 
@@ -83,6 +83,7 @@ npx -y github:ziqiang-zhu/agent-bridge-mcp#v0.2.1 --name <设备名> --max-bytes
 - 每次 `read_output`（terminal 模式）或 `read_bytes`（stream 模式）后**保存 `next_cursor`**，下次调用传 `since`；
 - 行游标（seq）与字节游标（字节偏移）**互不通用**——同一实例只会提供其中一种；
 - `dropped > 0` / `dropped_bytes > 0` 表示缓冲最旧部分已被淘汰：**明确告知用户存在缺口**，不得把不完整结果当作完整结论。
+- 初读起点自选（terminal 模式）：初看当前状态传 `read_output` 的 `tail_lines=N`（只返回最新 N 行、`next_cursor` 落在最末行）；只要新数据不要历史则取 `status` 的 `buffer.newest` 作 `since`；两者都不传则从缓冲最旧开始——那是「一条不漏」的补收语义，会把全部历史读进来。
 
 ### 等待语义
 

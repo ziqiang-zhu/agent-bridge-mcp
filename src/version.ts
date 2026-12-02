@@ -6,7 +6,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-export const VERSION = '0.2.1';
+export const VERSION = '0.2.2';
 
 /** 读取磁盘上随包 package.json 的版本；不可读或格式异常时返回 undefined（不误报）。 */
 export function readDiskVersion(baseDir: string = path.join(__dirname, '..')): string | undefined {
